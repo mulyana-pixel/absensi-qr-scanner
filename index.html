@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scanner Absensi QR</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    margin: 0; background: #0d1f14; color: #fff; }
+  main { max-width: 520px; margin: 0 auto; padding: 18px 16px 28px; }
+  .kepala { display: flex; align-items: center; gap: 11px; margin-bottom: 14px; }
+  .logo { width: 40px; height: 40px; flex: 0 0 40px; background: #fff; border-radius: 10px;
+    display: flex; align-items: center; justify-content: center; }
+  .logo svg { width: 25px; height: 25px; fill: #0f4a26; }
+  h1 { font-size: 20px; margin: 0; line-height: 1.2; }
+  .kepala p { margin: 2px 0 0; font-size: 12px; color: #a9c8b4; letter-spacing: .03em; }
+  .bingkai { position: relative; border-radius: 16px; }
+  #kamera { width: 100%; border-radius: 16px; overflow: hidden; background: #000;
+    min-height: 300px; }
+  #kamera video { border-radius: 16px; }
+  .sudut { position: absolute; width: 34px; height: 34px; border: 4px solid #7fd6a0;
+    pointer-events: none; z-index: 2; }
+  .sudut.kiri-atas { top: 14px; left: 14px; border-right: 0; border-bottom: 0; border-radius: 10px 0 0 0; }
+  .sudut.kanan-atas { top: 14px; right: 14px; border-left: 0; border-bottom: 0; border-radius: 0 10px 0 0; }
+  .sudut.kiri-bawah { bottom: 14px; left: 14px; border-right: 0; border-top: 0; border-radius: 0 0 0 10px; }
+  .sudut.kanan-bawah { bottom: 14px; right: 14px; border-left: 0; border-top: 0; border-radius: 0 0 10px 0; }
+  #hasil { border-radius: 16px; padding: 22px 18px; margin: 14px 0; min-height: 118px;
+    background: #1b3524; border: 1px solid #2c5238; text-align: center;
+    display: flex; flex-direction: column; justify-content: center; gap: 6px;
+    transition: background .15s ease; }
+  #hasil.sukses { background: #166534; border-color: #2e9e57; }
+  #hasil.gagal { background: #8c1d18; border-color: #c0392b; }
+  #hasil .nama { font-size: 28px; font-weight: 800; line-height: 1.15; word-break: break-word; }
+  #hasil .rincian { font-size: 17px; color: #dcefe2; }
+  #hasil.gagal .rincian { color: #f6d9d6; }
+  .baris { display: flex; gap: 8px; }
+  input { flex: 1; min-width: 0; padding: 13px 14px; border: 1px solid #2c5238;
+    border-radius: 11px; font-size: 16px; background: #12291a; color: #fff; font-family: inherit; }
+  input::placeholder { color: #8fb59c; }
+  input:focus { outline: 2px solid #2e9e57; }
+  button { background: #1d8a4c; color: #fff; border: 0; border-radius: 11px;
+    padding: 13px 20px; font-size: 16px; font-weight: 700; cursor: pointer;
+    min-height: 50px; font-family: inherit; }
+  button:active { background: #166534; }
+  button:disabled { opacity: .55; }
+  .kecil { font-size: 13px; color: #a9c8b4; text-align: center; line-height: 1.5; }
+</style>
+</head>
+<body>
+<main>
+  <div class="kepala">
+    <div class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zM5 5v4h4V5zM13 3h8v8h-8zM15 5v4h4V5zM3 13h8v8H3zM5 15v4h4v-4zM13 13h3v3h-3zM18 13h3v3h-3zM13 18h3v3h-3zM18 18h3v3h-3z"/></svg></div>
+    <div>
+      <h1>Scanner Absensi</h1>
+      <p>SCAN QR KARTU SISWA</p>
+    </div>
+  </div>
+  <div class="bingkai">
+    <div id="kamera"></div>
+    <div class="sudut kiri-atas"></div><div class="sudut kanan-atas"></div>
+    <div class="sudut kiri-bawah"></div><div class="sudut kanan-bawah"></div>
+  </div>
+  <div id="hasil">
+    <div class="nama" id="hasil-nama">Arahkan kamera ke QR kartu</div>
+    <div class="rincian" id="hasil-rincian"></div>
+  </div>
+  <form class="baris" onsubmit="kirimManual(event)">
+    <input id="nis-manual" placeholder="Kartu tertinggal? Isi NIS" inputmode="numeric">
+    <button type="submit" id="tombol-manual">Kirim</button>
+  </form>
+  <p class="kecil" id="info-sesi"></p>
+</main>
+<script>
+// GANTI dengan URL web app Apps Script kamu (yang berakhiran /exec).
+var API_URL = 'https://script.google.com/macros/s/AKfycbyIOgSCnSR1iVOflV6xV6VGufCxVJXsKWr1_6JCZ0viQkgOGf1zah3NJDY7SCL6PPfk/exec';
+
+// Sesi + token scanner datang dari fragment URL (#sesi=...&token=...),
+// dibuat tombol "Buka Scanner" di aplikasi. Fragment tidak terkirim
+// ke server GitHub.
+var parameter = new URLSearchParams(location.hash.slice(1));
+var sesiId = parameter.get('sesi') || '';
+var tokenScanner = parameter.get('token') || '';
+
+var sedangKirim = false;
+var qrTerakhir = '';
+var waktuQrTerakhir = 0;
+var JEDA_QR_SAMA_MS = 4000;
+
+function bunyi(sukses) {
+  try {
+    var ctx = bunyi.ctx || (bunyi.ctx = new (window.AudioContext || window.webkitAudioContext)());
+    var osilator = ctx.createOscillator();
+    var gain = ctx.createGain();
+    osilator.frequency.value = sukses ? 880 : 220;
+    gain.gain.value = 0.15;
+    osilator.connect(gain); gain.connect(ctx.destination);
+    osilator.start();
+    osilator.stop(ctx.currentTime + (sukses ? 0.15 : 0.35));
+  } catch (e) { /* bunyi hanya pelengkap */ }
+  if (navigator.vibrate) navigator.vibrate(sukses ? 80 : [80, 60, 80]);
+}
+
+function tampilHasil(sukses, nama, rincian) {
+  var kotak = document.getElementById('hasil');
+  kotak.className = sukses ? 'sukses' : 'gagal';
+  document.getElementById('hasil-nama').textContent = nama;
+  document.getElementById('hasil-rincian').textContent = rincian || '';
+  bunyi(sukses);
+}
+
+// Kirim satu scan ke Apps Script. Body text/plain berisi JSON supaya
+// tidak kena preflight CORS yang tidak dijawab Apps Script.
+function kirimScan(data) {
+  if (sedangKirim) return;
+  if (!sesiId || !tokenScanner) {
+    tampilHasil(false, 'Sesi tidak ada',
+      'Buka scanner dari tombol Buka Scanner di aplikasi.');
+    return;
+  }
+  sedangKirim = true;
+  document.getElementById('tombol-manual').disabled = true;
+  data.action = 'scan';
+  data.sesi_id = sesiId;
+  data.token_scanner = tokenScanner;
+  fetch(API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(data),
+    redirect: 'follow'
+  })
+    .then(function (res) { return res.json(); })
+    .then(function (hasil) {
+      if (hasil.ok) {
+        tampilHasil(true, hasil.nama,
+          hasil.kelas + ' - ' + hasil.status + ' - jam ' + hasil.jam);
+      } else {
+        tampilHasil(false, 'Ditolak', hasil.pesan || 'Scan gagal.');
+      }
+    })
+    .catch(function () {
+      tampilHasil(false, 'Gagal terkirim',
+        'Periksa internet, lalu scan lagi.');
+    })
+    .then(function () {
+      sedangKirim = false;
+      document.getElementById('tombol-manual').disabled = false;
+    });
+}
+
+function saatQrTerbaca(teks) {
+  var sekarang = Date.now();
+  // QR yang sama masih di depan kamera: jangan kirim ulang.
+  if (teks === qrTerakhir && sekarang - waktuQrTerakhir < JEDA_QR_SAMA_MS) return;
+  if (sedangKirim) return;
+  qrTerakhir = teks;
+  waktuQrTerakhir = sekarang;
+  kirimScan({ token_kartu: teks });
+}
+
+function kirimManual(ev) {
+  ev.preventDefault();
+  var nis = document.getElementById('nis-manual').value.trim();
+  if (!nis) return;
+  document.getElementById('nis-manual').value = '';
+  kirimScan({ nis: nis });
+}
+
+document.getElementById('info-sesi').textContent = sesiId
+  ? 'Sesi terhubung. Token scanner berlaku terbatas; kalau kedaluwarsa, ' +
+    'buka scanner lagi dari aplikasi.'
+  : 'Sesi tidak ada. Buka halaman ini dari tombol Buka Scanner di aplikasi.';
+
+var pemindai = new Html5Qrcode('kamera');
+pemindai.start(
+  { facingMode: 'environment' },
+  { fps: 10, qrbox: { width: 240, height: 240 } },
+  saatQrTerbaca,
+  function () { /* frame tanpa QR, abaikan */ }
+).catch(function () {
+  tampilHasil(false, 'Kamera tidak bisa dibuka',
+    'Izinkan kamera di browser, atau pakai input NIS di bawah.');
+});
+</script>
+</body>
+</html>
